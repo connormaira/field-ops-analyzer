@@ -1,0 +1,7 @@
+openpyxl>=3.1
+pytest>=7.4
+
+# Agent layer: Claude API harness (src/agent/harness.py) and `--narrate`
+anthropic>=2.8
+# Agent layer: MCP server (src/agent/mcp_server.py); 2.x API (snake_case fields)
+mcp>=2.3,<3

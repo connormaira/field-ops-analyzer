@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!src
+!tests
+!evals
+**/__pycache__
+**/*.pyc
+**/.DS_Store
