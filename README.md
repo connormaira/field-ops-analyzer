@@ -2,6 +2,8 @@
 
 Finds which sites miss scheduled jobs for reasons they can control, and refuses to publish numbers it can't trust.
 
+**[Watch the 90-second demo](https://www.loom.com/share/94733a5ee87c4f488863e7fd4037963f)**
+
 Rank sites by revenue lost to missed jobs and you mostly rank them by size. This tool asks a different question: **what share of a site's lost revenue comes from causes it controls**, and how does that compare with the whole company?
 
 | Site | Missed jobs | Lost revenue | Controllable | vs company |
