@@ -95,4 +95,8 @@ tests/               offline tests; live API tests are skipped by default
 
 All data here is synthetic, produced by `src/generate_sample_data.py` from a seeded random generator. Site codes are tree names, and volumes and prices are invented round numbers.
 
+## License
+
+[MIT](LICENSE)
+
 Built by **Connor Maira** · [LinkedIn](https://www.linkedin.com/in/connor-maira)
