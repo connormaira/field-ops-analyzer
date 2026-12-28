@@ -99,4 +99,4 @@ All data here is synthetic, produced by `src/generate_sample_data.py` from a see
 
 [MIT](LICENSE)
 
-Built by **Connor Maira** · [LinkedIn](https://www.linkedin.com/in/connor-maira)
+Built by **Connor Maira** · [LinkedIn](https://www.linkedin.com/in/connor-maira-471858201/)
