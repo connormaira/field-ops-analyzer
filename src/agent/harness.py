@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,6 +57,7 @@ class AgentResult:
     trace: list[dict] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    error: str = ""  # why the API call failed, when status is "error"
 
 
 class _Tracer:
@@ -77,9 +79,46 @@ def _deterministic_answer(dataset_id: str) -> str:
     return report.render(analysis)
 
 
+# The API rejects these keywords in a strict schema (HTTP 400).
+_BOUNDS = {"minimum": "at least", "maximum": "at most"}
+
+
+def _api_schema(node: Any) -> Any:
+    """Copy a schema, moving numeric bounds into the description.
+
+    Only the copy sent to the API changes. TOOL_SCHEMAS keeps the bounds, and
+    G2 still enforces them on every call.
+    """
+    if isinstance(node, list):
+        return [_api_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _api_schema(v) for k, v in node.items() if k not in _BOUNDS}
+    limits = [f"{word} {node[k]}" for k, word in _BOUNDS.items() if k in node]
+    if limits:
+        text = f"Must be {' and '.join(limits)}."
+        out["description"] = " ".join(
+            filter(None, [node.get("description"), text]))
+    return out
+
+
 def _api_tools() -> list[dict]:
-    return [{**t, "strict": True}
+    return [{**t, "input_schema": _api_schema(t["input_schema"]),
+             "strict": True}
             for t in [*tools.TOOL_SCHEMAS, g4.SUBMIT_TOOL]]
+
+
+def _describe_error(e: Exception) -> str:
+    """Why an API call failed, without credentials.
+
+    Only an HTTP error's text is shown: it comes from the API. Other
+    exceptions can quote request headers, so they give their type alone.
+    """
+    status = getattr(e, "status_code", None)
+    if status is None:
+        return type(e).__name__
+    text = re.sub(r"sk-ant-[\w-]+", "[redacted]", str(e))
+    return f"{type(e).__name__} (HTTP {status}): {text[:500]}"
 
 
 def _identifiers(dataset_id: str) -> set[str]:
@@ -108,11 +147,13 @@ def run(
     model = model or os.environ.get("ANALYZER_MODEL", DEFAULT_MODEL)
     tracer.emit("start", question=question, dataset_id=dataset_id, model=model)
 
-    def finish(status: str, answer: str, tin: int = 0, tout: int = 0):
+    def finish(status: str, answer: str, tin: int = 0, tout: int = 0,
+               error: str = ""):
         record.answer = answer
         tracer.emit("final", status=status, chars=len(answer),
                     input_tokens=tin, output_tokens=tout)
-        return AgentResult(status, answer, record, tracer.events, tin, tout)
+        return AgentResult(status, answer, record, tracer.events, tin, tout,
+                           error)
 
     if not gates.agent_enabled():
         tracer.emit("gate", gate="G5", verdict="kill_switch")
@@ -143,8 +184,11 @@ def run(
                 fallbacks="default",
             )
         except Exception as e:  # API failure: fail closed, keep numbers right
-            tracer.emit("error", turn=turn, kind=type(e).__name__)
-            return finish("error", _deterministic_answer(dataset_id), tin, tout)
+            reason = _describe_error(e)
+            tracer.emit("error", turn=turn, kind=type(e).__name__,
+                        reason=reason)
+            return finish("error", _deterministic_answer(dataset_id), tin, tout,
+                          error=reason)
 
         usage = getattr(response, "usage", None)
         tin += getattr(usage, "input_tokens", 0) or 0

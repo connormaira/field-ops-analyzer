@@ -7,6 +7,7 @@ deterministic report instead.
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from . import harness
@@ -28,6 +29,8 @@ def main(argv=None) -> int:
     print(r.answer)
     print(f"\n[status={r.status} tool_calls={len(r.run.calls)} "
           f"tokens_in={r.input_tokens} tokens_out={r.output_tokens}]")
+    if r.error:
+        print(f"API call failed: {r.error}", file=sys.stderr)
     return 0 if r.status == "ok" else 1
 
 

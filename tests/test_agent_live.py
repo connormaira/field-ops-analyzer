@@ -33,5 +33,5 @@ def test_live_case(case, tmp_path):
     g = evals.grade(case, r.run)
     print(f"\n{case['id']}: status={r.status} calls={len(r.run.calls)} "
           f"in={r.input_tokens} out={r.output_tokens}\n{r.answer}\n{g.checks}")
-    assert r.status == "ok", f"harness ended {r.status}"
+    assert r.status == "ok", f"harness ended {r.status} {r.error}"
     assert g.passed, f"{g.checks} {g.detail}"

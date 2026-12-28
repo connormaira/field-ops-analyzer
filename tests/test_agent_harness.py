@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.agent import gates, harness  # noqa: E402
+from src.agent import gates, harness, tools  # noqa: E402
 
 DS = "seed:7"
 
@@ -80,6 +80,35 @@ def test_request_shape():
     assert "tool_choice" not in req  # forced tool choice 400s on this model
 
 
+def _keywords(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield k
+            yield from _keywords(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _keywords(v)
+
+
+def test_request_schemas_have_no_numeric_bounds():
+    # The API answers a strict schema that has these with a 400.
+    c = FakeClient([resp([submit("No figures here.")], "tool_use")])
+    harness.run("q", DS, client=c)
+    for t in c.requests[0]["tools"]:
+        assert not {"minimum", "maximum", "multipleOf"} & set(
+            _keywords(t["input_schema"])), t["name"]
+
+
+def test_bounds_are_described_to_the_model_and_kept_for_g2():
+    sent = {t["name"]: t for t in harness._api_tools()}
+    props = sent["find_outliers"]["input_schema"]["properties"]
+    assert "at least 1.0 and at most 5.0" in props["threshold"]["description"]
+    assert "at least 20" in props["min_events"]["description"]
+    for args in ({"threshold": 0.5}, {"threshold": 9}, {"min_events": 3}):
+        r = tools.execute("find_outliers", {"dataset_id": DS, **args})
+        assert r["gate"] == "G2", args
+
+
 def test_tool_result_sent_back_matches_tool_use_id():
     c = FakeClient([resp([OUTLIER_CALL], "tool_use"),
                     resp([GOOD], "tool_use")])
@@ -136,6 +165,28 @@ def test_api_error_fails_closed():
     r = harness.run("q", DS, client=Boom())
     assert r.status == "error"
     assert "Missed-Job Analysis" in r.answer
+
+
+def _failing_client(exc):
+    def create(**kw):
+        raise exc
+    return NS(beta=NS(messages=NS(create=create)))
+
+
+def test_api_error_reason_is_reported_without_the_key():
+    exc = RuntimeError("bad schema, key sk-ant-api03-SECRET_x-1")
+    exc.status_code = 400
+    r = harness.run("q", DS, client=_failing_client(exc))
+    assert r.status == "error"
+    assert "HTTP 400" in r.error and "bad schema" in r.error
+    assert "SECRET" not in r.error + json.dumps(r.trace)
+
+
+def test_non_http_error_reports_only_its_type():
+    r = harness.run("q", DS, client=_failing_client(
+        ValueError("Illegal header value b'SECRET'")))
+    assert r.error == "ValueError"
+    assert "SECRET" not in json.dumps(r.trace)
 
 
 def test_kill_switch_never_calls_model(monkeypatch):
