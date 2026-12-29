@@ -46,6 +46,8 @@ A Claude agent can answer questions using six read-only tools. Plain code, not a
 
 The MCP server exposes the same six tools with G1, G2, G3 and G5. G4 doesn't apply there, because the connected client writes the final answer.
 
+**Tested live:** on December 28, 2026, both live API tests passed in one run on Claude Opus 5.5. In each, G4 rejected the model's first answer and accepted its corrected one. Two questions show that the loop works. They don't measure accuracy.
+
 ## Run it
 
 Needs Python 3.12.
