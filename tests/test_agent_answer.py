@@ -50,7 +50,8 @@ def test_period_ids_are_allowed_in_prose(idx):
 @pytest.mark.parametrize("summary", [
     "BIR lost $114,958.", "About 50% is controllable.", "It is 1.8× the rate.",
     "BIR lost four hundred thousand dollars.", "Twice the company rate.",
-    "Half is controllable.", "Roughly ½ is controllable.", "2025-12 was bad.",
+    "Half is controllable.", "It lost a fifth of revenue.",
+    "Two-tenths is controllable.", "Nearly a twentieth is.", "Roughly ½ is controllable.", "2025-12 was bad.",
     "2025-10-99 was bad.", "Sites: ３ flagged.", "", "   ",
 ])
 def test_bad_summaries_are_rejected(idx, summary):

@@ -189,6 +189,11 @@ def test_non_http_error_reports_only_its_type():
     assert "SECRET" not in json.dumps(r.trace)
 
 
+def test_missing_credentials_are_named():
+    e = TypeError("Could not resolve authentication method. Expected ...")
+    assert "set ANTHROPIC_API_KEY" in harness._describe_error(e)
+
+
 def test_kill_switch_never_calls_model(monkeypatch):
     monkeypatch.setenv(gates.KILL_SWITCH_ENV, "1")
     c = FakeClient([])
@@ -262,3 +267,43 @@ def test_plain_text_answer_is_not_shown():
 def test_submission_in_same_turn_sees_that_turns_results():
     c = FakeClient([resp([GOOD, OUTLIER_CALL], "tool_use")])
     assert harness.run("q", DS, client=c).answer == GOOD_ANSWER
+
+
+# --- several calls to one tool -------------------------------------------------
+
+@pytest.mark.parametrize("first, second", [
+    (call("find_outliers", {"dataset_id": DS, "threshold": 1.5}, "a"),
+     call("find_outliers", {"dataset_id": DS, "threshold": 2.0}, "b")),
+    (call("find_outliers", {"dataset_id": DS}, "a"),
+     call("find_outliers", {"dataset_id": DS, "min_events": 30}, "b")),
+    (call("get_data_quality", {"dataset_id": DS}, "a"),
+     call("get_data_quality", {"dataset_id": DS, "severity": "BLOCKER"}, "b")),
+])
+def test_calls_that_differ_only_in_arguments_do_not_crash(first, second):
+    client = FakeClient([
+        resp([OUTLIER_CALL, first, second], "tool_use"), resp([GOOD], "tool_use")])
+    r = harness.run("q", DS, client=client)
+    assert (r.status, r.answer) == ("ok", GOOD_ANSWER)
+
+
+def test_another_datasets_figures_cannot_be_cited():
+    other = call("find_outliers", {"dataset_id": "seed:8"})
+    client = FakeClient([resp([other], "tool_use"), resp([GOOD], "tool_use"),
+                         resp([GOOD], "tool_use")])
+    r = harness.run("q", DS, client=client)
+    assert r.run.results[0]["gate"] == "G1"
+    assert r.status == "fallback"
+
+
+def test_conflicting_facts_fail_closed(monkeypatch):
+    def conflict(_):
+        raise harness.FactConflict("two values")
+    monkeypatch.setattr(harness, "build_index", conflict)
+    client = FakeClient([resp([OUTLIER_CALL], "tool_use"),
+                         resp([GOOD], "tool_use"), resp([GOOD], "tool_use")])
+    assert harness.run("q", DS, client=client).status == "fallback"
+
+
+def test_null_optional_argument_means_the_default():
+    env = tools.execute("find_outliers", {"dataset_id": DS, "threshold": None})
+    assert env == tools.execute("find_outliers", {"dataset_id": DS})

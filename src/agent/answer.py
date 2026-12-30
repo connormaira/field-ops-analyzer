@@ -79,7 +79,9 @@ _NUMBER_WORDS = re.compile(
     r"\b(zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
     r"\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|"
     r"thousands?|millions?|billions?|dozens?|half|third|quarter|double[ds]?|"
-    r"twice|triple[ds]?|\w+fold|percent)\b", re.IGNORECASE)
+    r"twice|triple[ds]?|\w+fold|percent|"
+    r"(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf|\w+teen|\w+tie|hundred|"
+    r"thousand|million)ths?)\b", re.IGNORECASE)
 
 
 def figures_in(text: str, identifiers: Iterable[str] = ()) -> list[str]:

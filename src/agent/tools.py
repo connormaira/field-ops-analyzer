@@ -331,6 +331,8 @@ def execute(name: str, args: Any) -> dict:
                 "G1", f"unknown tool {name!r}; tools: {sorted(TOOLS)}"
             )
         gates.validate_args(_SCHEMA_BY_NAME[name], args)
+        # An optional argument sent as null means "use the default".
+        args = {k: v for k, v in args.items() if v is not None}
         result = TOOLS[name](**args)
         gates.check_no_suppressed_leak(
             result, suppressed_scopes(args["dataset_id"])

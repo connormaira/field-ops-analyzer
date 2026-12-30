@@ -28,13 +28,19 @@ The sample data has five planted defects:
 
 Suppression is narrow: a corrupt labor figure is withheld, while revenue from the same month is still used.
 
+Files are checked as they load:
+
+- A row with a blank or invalid value is left out and named in the report's warnings.
+- Columns are found by header name, so a reordered sheet still loads correctly.
+- Two workbooks for the same month stop the run, because using both would count the month twice.
+
 ## The AI layer and its five gates
 
 A Claude agent can answer questions using six read-only tools. Plain code, not another model, decides what gets through.
 
 | Gate | Blocks |
 |---|---|
-| G1 Schema | Unknown tools, and wrong or extra arguments |
+| G1 Schema | Unknown tools, wrong or extra arguments, and any dataset other than the one asked about |
 | G2 Floors | Attempts to lower the minimum sample size or use an out-of-range threshold |
 | G3 Suppression | A suppressed labor figure leaving a tool as a number |
 | G4 Grounding | Figures in the model's prose, and citations of facts no tool returned |
@@ -44,7 +50,7 @@ A Claude agent can answer questions using six read-only tools. Plain code, not a
 
 **What G4 doesn't catch:** a wrong claim made only in words, such as naming the wrong site as worst.
 
-The MCP server exposes the same six tools with G1, G2, G3 and G5. G4 doesn't apply there, because the connected client writes the final answer.
+The MCP server exposes the same six tools with G1, G2, G3 and G5, and lets the client pick the dataset. G4 doesn't apply there, because the connected client writes the final answer.
 
 **Tested live:** on December 28, 2026, both live API tests passed in one run on Claude Opus 5.5. In each, G4 rejected the model's first answer and accepted its corrected one. Two questions show that the loop works. They don't measure accuracy.
 

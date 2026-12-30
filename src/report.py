@@ -60,6 +60,8 @@ def render(a: Analysis) -> str:
         for f in warnings[:25]:
             scope = f" (`{f.scope}`)" if f.scope else ""
             L.append(f"- **{f.code}**{scope} — {f.message}")
+        if len(warnings) > 25:
+            L.append(f"- {len(warnings) - 25} more not shown")
         L.append("")
         L.append("</details>")
         L.append("")

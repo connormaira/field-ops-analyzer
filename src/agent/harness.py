@@ -27,7 +27,7 @@ from .. import report
 from . import answer as g4
 from . import gates, tools
 from .evals import Run
-from .facts import build_index
+from .facts import FactConflict, build_index
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -116,6 +116,8 @@ def _describe_error(e: Exception) -> str:
     """
     status = getattr(e, "status_code", None)
     if status is None:
+        if isinstance(e, TypeError) and "authentication" in str(e):
+            return "no API credentials found; set ANTHROPIC_API_KEY"
         return type(e).__name__
     text = re.sub(r"sk-ant-[\w-]+", "[redacted]", str(e))
     return f"{type(e).__name__} (HTTP {status}): {text[:500]}"
@@ -132,6 +134,16 @@ def _tool_result(tool_use_id: str, payload: Any, ok: bool) -> dict:
         "content": json.dumps(payload),
         **({} if ok else {"is_error": True}),
     }
+
+
+def _require_dataset(args: Any, dataset_id: str) -> None:
+    """Printed facts name a site but not a dataset, so a run uses only one."""
+    asked = args.get("dataset_id") if isinstance(args, dict) else None
+    if isinstance(asked, str) and asked != dataset_id:
+        raise gates.GateViolation(
+            "G1", f"this run covers only dataset {dataset_id!r}, "
+                  f"not {asked!r}"
+        )
 
 
 def run(
@@ -216,6 +228,7 @@ def run(
             for b in [c for c in calls if c not in submissions]:
                 try:
                     budget.consume()
+                    _require_dataset(b.input, dataset_id)
                     env = tools.execute(b.name, b.input)
                 except gates.GateViolation as e:
                     env = {"ok": False, "error": str(e), "gate": e.gate}
@@ -232,7 +245,7 @@ def run(
                 try:
                     text = g4.compose(b.input, build_index(record.results),
                                       _identifiers(dataset_id))
-                except gates.GateViolation as e:
+                except (gates.GateViolation, FactConflict) as e:
                     tracer.emit("gate", gate="G4", verdict="fail", reason=str(e))
                     results.append(
                         _tool_result(b.id, {"error": str(e)}, ok=False))

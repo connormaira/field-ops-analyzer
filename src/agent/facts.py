@@ -22,6 +22,9 @@ REASON_PREFIX = "reason_share_pct:"
 
 # Fields that identify a record rather than measure it.
 _ID_FIELDS = {"dataset_id", "site", "period", "reason"}
+# Fields that echo or depend on the arguments of one call. Two calls can
+# rightly differ on them, so they are not facts about the data.
+_QUERY_FIELDS = {"threshold", "count"}
 # Company-level fields that some tools prefix with 'company_'.
 _COMPANY_ALIASES = {"company_controllable_share_pct": "controllable_share_pct"}
 
@@ -104,8 +107,11 @@ def _index_result(idx: FactIndex, result: dict) -> None:
         _index_record(idx, result, None)
         return
     # Top level of a dataset-wide result: company facts and site lists.
+    skip = _ID_FIELDS | _QUERY_FIELDS
+    if "threshold" in result:  # find_outliers takes min_events as an argument
+        skip = skip | {"min_events"}
     for name, v in result.items():
-        if name in _ID_FIELDS:
+        if name in skip:
             continue
         if _is_number(v):
             idx.add(COMPANY, _COMPANY_ALIASES.get(name, name), None, v)

@@ -20,7 +20,11 @@ def cmd_generate(args) -> int:
 
 
 def cmd_analyze(args) -> int:
-    data = ingest.load_directory(Path(args.data))
+    try:
+        data = ingest.load_directory(Path(args.data))
+    except (FileNotFoundError, ingest.LoadError) as e:
+        print(f"Stopped, no report: {e}", file=sys.stderr)
+        return 2
     findings = validate.run(data)
     result = analyze.run(data, findings)
     out = report.render(result)
@@ -39,7 +43,7 @@ def cmd_analyze(args) -> int:
 
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(out)
+        Path(args.output).write_text(out, encoding="utf-8")
         print(f"Wrote {args.output}")
     else:
         print(out)

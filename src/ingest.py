@@ -8,6 +8,7 @@ worse than one that fails, because the resulting analysis looks fine.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,75 +72,139 @@ class LoadResult:
         return sorted({sp.site for sp in self.site_periods})
 
 
+class LoadError(ValueError):
+    """The input can't be loaded without guessing."""
+
+
+SUMMARY_COLUMNS = ["Site", "Completions", "Revenue", "Actual Hours",
+                   "Standard Hours"]
+MISSED_COLUMNS = ["Site", "Revenue", "Reason"]
+
+
+def _norm(v) -> str:
+    return re.sub(r"[^a-z]", "", str(v or "").lower())
+
+
+def _blank(v) -> bool:
+    return v is None or not str(v).strip()
+
+
+def _number(v) -> float | None:
+    """A finite number, or None. Blank and 'nan' are not numbers, and not 0."""
+    if isinstance(v, bool) or _blank(v):
+        return None
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
+
+
+def _records(ws, required: list[str], where: str, warnings: list[str]):
+    """Yield (row number, {column: value}), finding columns by header name.
+
+    Position is never assumed, so a reordered sheet can't put hours in the
+    revenue column. A sheet without the needed headers is reported, not used.
+    """
+    wanted = {_norm(c) for c in required}
+    columns = None
+    for n, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        if all(_blank(v) for v in row):
+            continue
+        if columns is None:
+            names = [_norm(v) for v in row]
+            if wanted <= set(names):
+                columns = {name: i for i, name in enumerate(names) if name}
+            continue
+        yield n, {name: row[i] if i < len(row) else None
+                  for name, i in columns.items()}
+    if columns is None:
+        warnings.append(f"{where}: sheet not used; no header row with "
+                        f"{', '.join(required)}")
+
+
+def _load_summary(ws, name: str, period: str, result: LoadResult) -> None:
+    for n, r in _records(ws, SUMMARY_COLUMNS, f"{name}, site totals",
+                         result.warnings):
+        completions, revenue = _number(r["completions"]), _number(r["revenue"])
+        # Blank hours load as 0, which the validator blocks as LABOR_MISSING.
+        hours = [0.0 if _blank(r[c]) else _number(r[c])
+                 for c in ("actualhours", "standardhours")]
+        if (_blank(r["site"]) or completions is None or revenue is None
+                or None in hours or min(completions, *hours) < 0):
+            result.warnings.append(
+                f"{name}: site totals row {n} not used; "
+                "a value is missing or not a valid number"
+            )
+            continue
+        result.site_periods.append(SitePeriod(
+            period=period,
+            site=canonical_site(str(r["site"])),
+            completions=int(completions),
+            revenue=revenue,
+            actual_hours=hours[0],
+            standard_hours=hours[1],
+        ))
+
+
+def _load_missed(ws, name: str, period: str, result: LoadResult) -> None:
+    for n, r in _records(ws, MISSED_COLUMNS, f"{name}, missed jobs",
+                         result.warnings):
+        reason, revenue = _parse_reason(r["reason"]), _number(r["revenue"])
+        problem = (
+            "no site" if _blank(r["site"])
+            else f"unrecognized reason code {r['reason']!r}" if reason is None
+            else f"lost revenue is {r['revenue']!r}" if revenue is None
+            else None
+        )
+        if problem:
+            result.warnings.append(
+                f"{name}: missed-jobs row {n} not used; {problem}"
+            )
+            continue
+        result.events.append(MissedJob(
+            period=period,
+            site=canonical_site(str(r["site"])),
+            job_id=str(r.get("jobid") or ""),
+            revenue=revenue,
+            reason=reason,
+            note=str(r.get("note") or ""),
+        ))
+
+
 def load_directory(path: Path) -> LoadResult:
     result = LoadResult()
-    files = sorted(Path(path).glob("*.xls[xm]"))
+    # '~$name.xlsx' is the lock file Excel leaves beside an open workbook.
+    files = sorted(f for f in Path(path).glob("*.xls[xm]")
+                   if not f.name.startswith(("~$", ".")))
     if not files:
         raise FileNotFoundError(f"no .xlsx/.xlsm workbooks found in {path}")
 
+    by_period: dict[str, Path] = {}
     for f in files:
+        m = _PERIOD_RE.search(f.stem)
+        period = m.group(1) if m else f.stem
+        if period in by_period:
+            raise LoadError(
+                f"two workbooks for {period}: {by_period[period].name} and "
+                f"{f.name}. Keep one; using both would count the month twice"
+            )
+        by_period[period] = f
+
+    for period, f in by_period.items():
+        result.periods.append(period)
         wb = load_workbook(f, read_only=True, data_only=True)
         try:
-            m = _PERIOD_RE.search(f.stem)
-            period = m.group(1) if m else f.stem
-            result.periods.append(period)
-
             summary = _find_sheet(wb, "Site Totals", "Totals")
             if summary is None:
                 result.warnings.append(f"{f.name}: no site totals sheet")
             else:
-                header_seen = False
-                for row in summary.iter_rows(values_only=True):
-                    if not row or row[0] is None:
-                        continue
-                    first = str(row[0]).strip()
-                    if first.lower() == "site":
-                        header_seen = True
-                        continue
-                    if not header_seen or first.lower() == "period":
-                        continue
-                    try:
-                        result.site_periods.append(SitePeriod(
-                            period=period,
-                            site=canonical_site(first),
-                            completions=int(row[1] or 0),
-                            revenue=float(row[2] or 0),
-                            actual_hours=float(row[3] or 0),
-                            standard_hours=float(row[4] or 0),
-                        ))
-                    except (TypeError, ValueError, IndexError):
-                        result.warnings.append(
-                            f"{f.name}: unparseable summary row for '{first}'"
-                        )
-
-            fo = _find_sheet(wb, "Missed Jobs")
-            if fo is None:
+                _load_summary(summary, f.name, period, result)
+            missed = _find_sheet(wb, "Missed Jobs")
+            if missed is None:
                 result.warnings.append(f"{f.name}: no missed-jobs sheet")
             else:
-                for row in fo.iter_rows(min_row=2, values_only=True):
-                    if not row or row[1] is None or row[3] is None:
-                        continue
-                    reason = _parse_reason(row[4])
-                    if reason is None:
-                        result.warnings.append(
-                            f"{f.name}: unrecognized reason code {row[4]!r}"
-                        )
-                        continue
-                    try:
-                        revenue = float(row[3])
-                    except (TypeError, ValueError):
-                        result.warnings.append(
-                            f"{f.name}: non-numeric lost revenue {row[3]!r}"
-                        )
-                        continue
-                    result.events.append(MissedJob(
-                        period=period,
-                        site=canonical_site(str(row[1])),
-                        job_id=str(row[2] or ""),
-                        revenue=revenue,
-                        reason=reason,
-                        note=str(row[5] or ""),
-                    ))
+                _load_missed(missed, f.name, period, result)
         finally:
             wb.close()
 
